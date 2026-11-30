@@ -2282,6 +2282,8 @@
       let confermaResolver = null;
       let ultimoSnapshotStato = "";
       let syncInCorso = false;
+      let salvataggioInCoda = false;
+      let retrySalvataggioTimer = null;
 
       const isMobileView = () =>
         window.matchMedia("(max-width:900px)").matches ||
@@ -2482,19 +2484,36 @@
 
       function avvisoConnessione(show) {
         const a = $("avvisoStorage");
-        if (!show) {
+        if (!show && !salvataggioInCoda) {
           a.style.display = "none";
           return;
         }
         a.style.display = "block";
-        a.innerHTML =
-          "⚠️ <b>Non sincronizzato:</b> impossibile aggiornare i dati su Firebase. Controlla la connessione internet.";
+        if (salvataggioInCoda) {
+          a.innerHTML =
+            '⚠️ <b>Modifiche in attesa di invio al cloud:</b> connessione instabile o timeout Firebase. Nuovo tentativo automatico ogni 4s… <button type="button" class="xs" style="margin-left:8px" onclick="salvaSulServer()">Riprova ora</button>';
+        } else {
+          a.innerHTML =
+            "⚠️ <b>Non sincronizzato:</b> impossibile aggiornare i dati su Firebase. Controlla la connessione internet.";
+        }
       }
 
-      async function salvaSulServer() {
-        if (isMobileView() && syncInErrore) {
+      function pianificaRetrySalvataggio() {
+        if (retrySalvataggioTimer) return;
+        retrySalvataggioTimer = setTimeout(async () => {
+          retrySalvataggioTimer = null;
+          if (!salvataggioInCoda) return;
+          const ok = await salvaSulServer(true);
+          if (ok) {
+            toast("Modifiche sincronizzate su Firebase");
+          }
+        }, 4000);
+      }
+
+      async function salvaSulServer(daRetry = false) {
+        if (isMobileView() && syncInErrore && !daRetry && !salvataggioInCoda) {
           aggiornaBloccoServerMobile();
-          return;
+          return false;
         }
         opzioni.ultimoAggiornamentoDa = isMobileView() ? "cellulare" : "pc";
         try {
@@ -2508,16 +2527,25 @@
               },
               body: JSON.stringify(payload),
             },
-            6000,
+            8000,
           );
           ultimoSnapshotStato = calcolaSnapshotStato(payload);
+          salvataggioInCoda = false;
+          if (retrySalvataggioTimer) {
+            clearTimeout(retrySalvataggioTimer);
+            retrySalvataggioTimer = null;
+          }
           syncInErrore = false;
           avvisoConnessione(false);
           aggiornaStatoHeader();
+          return true;
         } catch (e) {
+          salvataggioInCoda = true;
           syncInErrore = true;
           avvisoConnessione(true);
           aggiornaStatoHeader();
+          pianificaRetrySalvataggio();
+          return false;
         }
       }
 
@@ -2607,6 +2635,10 @@
 
       async function sincronizzazioneFluida() {
         if (syncInCorso) return;
+        if (salvataggioInCoda) {
+          await salvaSulServer(true);
+          return;
+        }
         syncInCorso = true;
         try {
           const d = await fetchJsonConTimeout(
@@ -2671,7 +2703,7 @@
       }
 
       async function persistiProdotti() {
-        await salvaSulServer();
+        return await salvaSulServer();
       }
       async function salvaSoglie() {
         soglie.s1 = Math.max(0, parseInt($("s1").value) || 0);
@@ -3798,10 +3830,11 @@
           prevAcq = dati.costoAcq,
           prevVend = dati.prezzoVend;
 
+        let msgSuccesso = "";
         if (editId) {
           const p = prodotti.find((x) => x.id === editId);
           Object.assign(p, dati);
-          toast("Prodotto aggiornato");
+          msgSuccesso = "Prodotto aggiornato";
         } else {
           const eanKey = normEan(dati.ean);
           const nomeKey = normNome(dati.nome);
@@ -3820,13 +3853,14 @@
             : null;
 
           if (duplicato) {
-            duplicato.qta += dati.qta;
+            const qtaPrima = +duplicato.qta || 0;
+            duplicato.qta = qtaPrima + dati.qta;
             if (dati.pos) duplicato.pos = dati.pos;
             if (dati.cat) duplicato.cat = dati.cat;
             if (dati.costoAcq) duplicato.costoAcq = dati.costoAcq;
             if (dati.prezzoVend) duplicato.prezzoVend = dati.prezzoVend;
             duplicato.creato = new Date().toISOString();
-            toast(`Quantità aggiornata a ${duplicato.qta} pz`);
+            msgSuccesso = `Sommato a lotto esistente (${qtaPrima} + ${dati.qta} = ${duplicato.qta} pz)`;
           } else {
             prodotti.push({
               id: uid(),
@@ -3834,16 +3868,33 @@
               creato: new Date().toISOString(),
               ...dati,
             });
-            toast(
-              ripetiStesso
-                ? "Salvato! Inserisci la prossima scadenza"
-                : "Prodotto aggiunto",
-            );
+            msgSuccesso = ripetiStesso
+              ? "Salvato! Inserisci la prossima scadenza"
+              : "Prodotto aggiunto";
           }
         }
 
+        const btnSalva = $("btnSalva");
+        const btnRipeti = $("btnSalvaRipeti");
+        if (btnSalva) btnSalva.disabled = true;
+        if (btnRipeti) btnRipeti.disabled = true;
+
+        const salvatoOk = await persistiProdotti();
+
+        if (btnSalva) btnSalva.disabled = false;
+        if (btnRipeti) btnRipeti.disabled = false;
+
+        if (!salvatoOk) {
+          beep("err");
+          render();
+          toast(
+            "⚠️ Errore rete: salvataggio in coda (nuovo tentativo automatico). Non chiudere la pagina!",
+          );
+          return;
+        }
+
         beep("ok");
-        await persistiProdotti();
+        toast(msgSuccesso);
         resetForm();
         if (ripetiStesso) {
           $("ean").value = prevEan;
@@ -4868,6 +4919,13 @@
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden) {
           controllaConnessioneSubito();
+        }
+      });
+
+      window.addEventListener("beforeunload", (e) => {
+        if (salvataggioInCoda) {
+          e.preventDefault();
+          e.returnValue = "";
         }
       });
 
