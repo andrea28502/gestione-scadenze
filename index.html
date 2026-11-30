@@ -2876,9 +2876,15 @@
         }
 
         readerEl.innerHTML =
-          '<video id="zxingVideo" playsinline muted style="width:100%;max-height:240px;object-fit:cover;display:block;background:#000"></video>';
+          '<video id="zxingVideo" playsinline autoplay muted style="width:100%;max-height:240px;object-fit:contain;display:block;background:#000"></video>';
         box.style.display = "block";
         cameraAttiva = true;
+        torchAttiva = false;
+        ultimaLetturaScan = { code: "", count: 0, ts: 0 };
+        if ($("btnTorch")) {
+          $("btnTorch").style.display = "none";
+          $("btnTorch").textContent = "🔦 Luce";
+        }
         $("eanStatus").textContent = "📷 Avvio fotocamera…";
 
         try {
@@ -2888,11 +2894,9 @@
               ZXing.BarcodeFormat.EAN_13,
               ZXing.BarcodeFormat.EAN_8,
               ZXing.BarcodeFormat.UPC_A,
-              ZXing.BarcodeFormat.UPC_E,
-              ZXing.BarcodeFormat.CODE_128,
-              ZXing.BarcodeFormat.CODE_39,
             ]);
-            zxingReader = new ZXing.BrowserMultiFormatReader(hints);
+            hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+            zxingReader = new ZXing.BrowserMultiFormatReader(hints, 150);
           }
 
           zxingControls = await zxingReader.decodeFromConstraints(
@@ -2904,20 +2908,45 @@
             },
             "zxingVideo",
             async (result) => {
-              if (!cameraAttiva) return;
-              if (result && typeof result.getText === "function") {
-                const codice = String(result.getText() || "").trim();
-                if (!codice) return;
-                await stopCameraScanner();
-                $("ean").value = codice;
-                beep("ok");
-                autofill();
+              if (!cameraAttiva || !result) return;
+              const raw = String(result.getText?.() || "").replace(/\D/g, "");
+              if (!raw || !isEanValido(raw)) return;
+
+              const now = Date.now();
+              if (
+                ultimaLetturaScan.code === raw &&
+                now - ultimaLetturaScan.ts < 1800
+              ) {
+                ultimaLetturaScan.count += 1;
+              } else {
+                ultimaLetturaScan = { code: raw, count: 1, ts: now };
               }
+              ultimaLetturaScan.ts = now;
+
+              if (ultimaLetturaScan.count < 2) {
+                $("eanStatus").textContent = `📷 Rilevato ${raw}, tieni fermo un attimo…`;
+                return;
+              }
+
+              await stopCameraScanner();
+              $("ean").value = raw;
+              beep("ok");
+              autofill();
             },
           );
 
+          setTimeout(async () => {
+            const video = document.getElementById("zxingVideo");
+            const track = video?.srcObject?.getVideoTracks?.()[0];
+            if (!track || !track.getCapabilities) return;
+            const caps = track.getCapabilities();
+            if (caps.torch && $("btnTorch")) {
+              $("btnTorch").style.display = "";
+            }
+          }, 400);
+
           $("eanStatus").textContent =
-            "📷 Inquadra il barcode in orizzontale a ~15–20 cm";
+            "📷 Inquadra il codice nella riga rossa (15–20 cm)";
         } catch (err) {
           cameraAttiva = false;
           box.style.display = "none";
