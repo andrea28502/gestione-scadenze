@@ -403,11 +403,50 @@
         background: #eef6ff;
         color: #0b4a7d;
         border: 1px solid #b9d8f5;
-        border-radius: 7px;
-        padding: 9px 12px;
+        border-radius: 9px;
+        padding: 10px 12px;
         margin-bottom: 12px;
         font-size: 14px;
         font-weight: 500;
+      }
+      .fifo-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .fifo-item {
+        background: #fff;
+        border: 1px solid #cfe3f6;
+        border-radius: 8px;
+        padding: 8px 10px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .fifo-tag {
+        display: inline-block;
+        font-size: 11px;
+        font-weight: 700;
+        padding: 1px 7px;
+        border-radius: 99px;
+        background: #dbeafe;
+        color: #0b4a7d;
+        margin-right: 6px;
+      }
+      .fifo-controls {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        flex-wrap: wrap;
+      }
+      .fifo-qta-input {
+        width: 68px;
+        padding: 5px 7px;
+        font-size: 13.5px;
+        text-align: center;
       }
       .alert-mattina {
         background: #fdecec;
@@ -1487,8 +1526,14 @@
               <button type="button" class="xs" onclick="setOrAddQta(6, false)">
                 6
               </button>
+              <button type="button" class="xs" onclick="setOrAddQta(8, true)">
+                +8
+              </button>
               <button type="button" class="xs" onclick="setOrAddQta(12, false)">
                 12
+              </button>
+              <button type="button" class="xs" onclick="setOrAddQta(12, true)">
+                +12
               </button>
             </div>
           </div>
@@ -3324,33 +3369,112 @@
   `;
       }
 
-      function aggiornaFifo() {
-        const box = $("fifoBox");
+      function getLottiFifoLifo() {
         const eanKey = normEan($("ean").value);
         const nomeKey = normNome($("nome").value);
-        const scadVal = $("scad").value;
-        if (!eanKey && !nomeKey) {
-          box.style.display = "none";
-          return;
-        }
-        const vecchi = prodotti
+        if (!eanKey && !nomeKey) return [];
+
+        return prodotti
           .filter((p) => {
             if (p.stato !== "attivo" || p.id === editId) return false;
             const matchEan = eanKey && normEan(p.ean) === eanKey;
             const matchNome = nomeKey && normNome(p.nome) === nomeKey;
-            if (!matchEan && !matchNome) return false;
-            return scadVal ? p.scad < scadVal : true;
+            return matchEan || matchNome;
           })
-          .sort((a, b) => a.scad.localeCompare(b.scad));
+          .sort(
+            (a, b) =>
+              a.scad.localeCompare(b.scad) ||
+              String(a.creato || "").localeCompare(String(b.creato || "")),
+          );
+      }
 
-        if (!vecchi.length) {
+      function aggiornaFifo() {
+        const box = $("fifoBox");
+        const lotti = getLottiFifoLifo();
+        if (!lotti.length) {
           box.style.display = "none";
+          box.innerHTML = "";
           return;
         }
-        const primo = vecchi[0];
+
+        const primo = lotti[0];
+        const ultimo = lotti[lotti.length - 1];
+        const voci = [{ ruolo: "FIFO · Più vicino", lotto: primo }];
+        if (lotti.length > 1 && ultimo.id !== primo.id) {
+          voci.push({ ruolo: "LIFO · Più lontano", lotto: ultimo });
+        }
+
+        const totAltri = lotti.length - voci.length;
         box.style.display = "block";
-        box.innerHTML = `🔄 <b>Avviso FIFO:</b> esiste già un lotto attivo con scadenza <b>${fmt(primo.scad)}</b> (${primo.qta} pz${primo.pos ? ` · Cod. ${esc(primo.pos)}` : ""}) — mettilo davanti a scaffale.`;
+        box.innerHTML = `
+          <div>🔄 <b>Avviso FIFO / LIFO:</b> lotti attivi già presenti (${lotti.length})${totAltri > 0 ? ` · altri ${totAltri} intermedi in tabella` : ""}. Modifica la quantità qui sotto senza cercare:</div>
+          <div class="fifo-list">
+            ${voci
+              .map(({ ruolo, lotto }) => {
+                const qAttuale = Math.max(0, parseInt(lotto.qta, 10) || 0);
+                return `
+                  <div class="fifo-item">
+                    <div>
+                      <span class="fifo-tag">${esc(ruolo)}</span>
+                      <b>${esc(lotto.nome)}</b> · Scad. <b>${fmt(lotto.scad)}</b>${lotto.pos ? ` · Cod. ${esc(lotto.pos)}` : ""}
+                    </div>
+                    <div class="fifo-controls">
+                      <button type="button" class="xs" onclick="cambiaQtaLottoFifo('${lotto.id}', -1)" title="Riduci di 1">-1</button>
+                      <button type="button" class="xs" onclick="cambiaQtaLottoFifo('${lotto.id}', 1)" title="Aumenta di 1">+1</button>
+                      <input
+                        type="number"
+                        min="1"
+                        class="fifo-qta-input"
+                        id="fifoQta_${lotto.id}"
+                        value="${qAttuale}"
+                        onkeydown="if(event.key==='Enter'){event.preventDefault();impostaQtaLottoFifo('${lotto.id}');}"
+                      />
+                      <button type="button" class="xs" onclick="impostaQtaLottoFifo('${lotto.id}')">Salva</button>
+                      <button type="button" class="xs" onclick="modifica('${lotto.id}')" title="Modifica lotto completo">✎</button>
+                    </div>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+        `;
         beep("fifo");
+      }
+
+      async function cambiaQtaLottoFifo(id, delta) {
+        const p = prodotti.find((x) => x.id === id);
+        if (!p) return;
+        const attuale = Math.max(1, parseInt(p.qta, 10) || 1);
+        const nuova = attuale + delta;
+        if (nuova < 1) {
+          toast("Quantità minima 1 (usa Venduto/Scaduto per azzerare il lotto)");
+          beep("err");
+          return;
+        }
+        p.qta = nuova;
+        beep("ok");
+        await persistiProdotti();
+        render();
+        aggiornaFifo();
+        toast(`${p.nome}: ${nuova} pz`);
+      }
+
+      async function impostaQtaLottoFifo(id) {
+        const p = prodotti.find((x) => x.id === id);
+        if (!p) return;
+        const inp = $(`fifoQta_${id}`);
+        const nuova = parseInt(inp ? inp.value : "", 10);
+        if (isNaN(nuova) || nuova < 1) {
+          toast("Inserisci una quantità valida (>= 1)");
+          beep("err");
+          return;
+        }
+        p.qta = nuova;
+        beep("ok");
+        await persistiProdotti();
+        render();
+        aggiornaFifo();
+        toast(`${p.nome} aggiornato a ${nuova} pz`);
       }
 
       function parseCSV(testo) {
