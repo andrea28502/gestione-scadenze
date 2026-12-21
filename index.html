@@ -3027,20 +3027,12 @@
             async (result) => {
               if (!cameraAttiva || !result) return;
               const raw = String(result.getText?.() || "").replace(/\D/g, "");
-              if (!raw || !isEanValido(raw)) return;
+              if (!raw) return;
 
-              const now = Date.now();
-              if (
-                ultimaLetturaScan.code === raw &&
-                now - ultimaLetturaScan.ts < 1200
-              ) {
-                ultimaLetturaScan.count += 1;
-              } else {
-                ultimaLetturaScan = { code: raw, count: 1, ts: now };
+              if (!isEanValido(raw)) {
+                $("eanStatus").textContent = `⚠️ Codice letto ma non valido: ${raw}`;
+                return;
               }
-              ultimaLetturaScan.ts = now;
-
-              if (ultimaLetturaScan.count < 2) return;
 
               await stopCameraScanner();
               $("ean").value = raw;
