@@ -337,6 +337,34 @@
         font-size: 12.5px;
         gap: 8px;
       }
+      .camera-viewport {
+        position: relative;
+        width: 100%;
+        border-radius: 6px;
+        overflow: hidden;
+        background: #000;
+      }
+      .camera-guide {
+        position: absolute;
+        left: 8%;
+        right: 8%;
+        top: 50%;
+        height: 44px;
+        transform: translateY(-50%);
+        border: 2px solid rgba(74, 222, 128, 0.85);
+        border-radius: 6px;
+        box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.38);
+        pointer-events: none;
+      }
+      .camera-guide::after {
+        content: "";
+        position: absolute;
+        left: 4px;
+        right: 4px;
+        top: 50%;
+        height: 2px;
+        background: rgba(239, 68, 68, 0.9);
+      }
       .camera-reader {
         width: 100%;
         border-radius: 6px;
@@ -1449,12 +1477,30 @@
             <div class="ean-status" id="eanStatus"></div>
             <div id="cameraBox" class="camera-box">
               <div class="camera-head">
-                <span>Inquadra il codice a barre…</span>
-                <button type="button" class="xs" onclick="stopCameraScanner()">
-                  Chiudi
-                </button>
+                <span>Allinea il codice nella riga rossa</span>
+                <div style="display: flex; gap: 6px">
+                  <button
+                    type="button"
+                    class="xs"
+                    id="btnTorch"
+                    style="display: none"
+                    onclick="toggleCameraTorch()"
+                  >
+                    🔦 Luce
+                  </button>
+                  <button
+                    type="button"
+                    class="xs"
+                    onclick="stopCameraScanner()"
+                  >
+                    Chiudi
+                  </button>
+                </div>
               </div>
-              <div id="cameraReader" class="camera-reader"></div>
+              <div class="camera-viewport">
+                <div id="cameraReader" class="camera-reader"></div>
+                <div class="camera-guide"></div>
+              </div>
             </div>
           </div>
 
@@ -2356,9 +2402,7 @@
           .trim()
           .toLowerCase()
           .replace(/\s+/g, " ");
-      const isEanValido = (raw) => {
-        const d = String(raw || "").replace(/\D/g, "");
-        return d.length === 8 || d.length === 12 || d.length === 13;
+      return d.length === 8 || d.length === 12 || d.length === 13;
       };
 
       function normalizzaStatoRaw(raw) {
@@ -2899,6 +2943,32 @@
         aggiornaFifo();
       }
 
+      function isEanValido(code) {
+        const d = String(code || "").replace(/\D/g, "");
+        if (![8, 12, 13].includes(d.length)) return false;
+        if (/^(\d)\1+$/.test(d)) return false;
+        const pad = d.padStart(13, "0");
+        let sum = 0;
+        for (let i = 0; i < 12; i++) {
+          sum += parseInt(pad[i], 10) * (i % 2 === 0 ? 1 : 3);
+        }
+        const check = (10 - (sum % 10)) % 10;
+        return check === parseInt(pad[12], 10);
+      }
+
+      async function toggleCameraTorch() {
+        const video = document.getElementById("zxingVideo");
+        const track = video?.srcObject?.getVideoTracks?.()[0];
+        if (!track) return;
+        try {
+          torchAttiva = !torchAttiva;
+          await track.applyConstraints({ advanced: [{ torch: torchAttiva }] });
+          $("btnTorch").textContent = torchAttiva ? "🔦 Spegni" : "🔦 Luce";
+        } catch (e) {
+          toast("Torcia non disponibile su questo dispositivo");
+        }
+      }
+
       async function toggleCameraScanner() {
         if (cameraAttiva) {
           await stopCameraScanner();
@@ -2924,7 +2994,7 @@
         }
 
         readerEl.innerHTML =
-          '<video id="zxingVideo" playsinline autoplay muted style="width:100%;max-height:240px;object-fit:contain;display:block;background:#000"></video>';
+          '<video id="zxingVideo" playsinline muted style="width:100%;max-height:220px;object-fit:cover;display:block;background:#000"></video>';
         box.style.display = "block";
         cameraAttiva = true;
         torchAttiva = false;
@@ -2933,7 +3003,7 @@
           $("btnTorch").style.display = "none";
           $("btnTorch").textContent = "🔦 Luce";
         }
-        $("eanStatus").textContent = "📷 Avvio fotocamera…";
+        $("eanStatus").textContent = "📷 Avvio fotocamera HD…";
 
         try {
           if (!zxingReader) {
@@ -2944,7 +3014,7 @@
               ZXing.BarcodeFormat.UPC_A,
             ]);
             hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
-            zxingReader = new ZXing.BrowserMultiFormatReader(hints, 150);
+            zxingReader = new ZXing.BrowserMultiFormatReader(hints, 120);
           }
 
           zxingControls = await zxingReader.decodeFromConstraints(
@@ -2952,6 +3022,8 @@
               audio: false,
               video: {
                 facingMode: { ideal: "environment" },
+                width: { ideal: 1280 },
+                height: { ideal: 720 },
               },
             },
             "zxingVideo",
@@ -2963,7 +3035,7 @@
               const now = Date.now();
               if (
                 ultimaLetturaScan.code === raw &&
-                now - ultimaLetturaScan.ts < 1800
+                now - ultimaLetturaScan.ts < 1200
               ) {
                 ultimaLetturaScan.count += 1;
               } else {
@@ -2971,10 +3043,7 @@
               }
               ultimaLetturaScan.ts = now;
 
-              if (ultimaLetturaScan.count < 2) {
-                $("eanStatus").textContent = `📷 Rilevato ${raw}, tieni fermo un attimo…`;
-                return;
-              }
+              if (ultimaLetturaScan.count < 2) return;
 
               await stopCameraScanner();
               $("ean").value = raw;
@@ -2991,10 +3060,20 @@
             if (caps.torch && $("btnTorch")) {
               $("btnTorch").style.display = "";
             }
+            if (
+              Array.isArray(caps.focusMode) &&
+              caps.focusMode.includes("continuous")
+            ) {
+              try {
+                await track.applyConstraints({
+                  advanced: [{ focusMode: "continuous" }],
+                });
+              } catch (e) {}
+            }
           }, 400);
 
           $("eanStatus").textContent =
-            "📷 Inquadra il codice nella riga rossa (15–20 cm)";
+            "📷 Tieni fermo a 15–20 cm evitando riflessi";
         } catch (err) {
           cameraAttiva = false;
           box.style.display = "none";
@@ -3007,8 +3086,15 @@
 
       async function stopCameraScanner() {
         cameraAttiva = false;
+        torchAttiva = false;
         const box = $("cameraBox");
         const readerEl = $("cameraReader");
+
+        try {
+          const video = document.getElementById("zxingVideo");
+          const tracks = video?.srcObject?.getTracks?.() || [];
+          tracks.forEach((t) => t.stop());
+        } catch (e) {}
 
         try {
           if (zxingControls && typeof zxingControls.stop === "function") {
