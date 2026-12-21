@@ -1514,26 +1514,23 @@
               inputmode="numeric"
             />
             <div class="quick-qtas">
-              <button type="button" class="xs" onclick="setOrAddQta(1, false)">
-                1
-              </button>
               <button type="button" class="xs" onclick="setOrAddQta(1, true)">
                 +1
               </button>
-              <button type="button" class="xs" onclick="setOrAddQta(2, false)">
-                2
+              <button type="button" class="xs" onclick="setOrAddQta(2, true)">
+                +2
               </button>
-              <button type="button" class="xs" onclick="setOrAddQta(6, false)">
-                6
+              <button type="button" class="xs" onclick="setOrAddQta(6, true)">
+                +6
               </button>
               <button type="button" class="xs" onclick="setOrAddQta(8, true)">
                 +8
               </button>
-              <button type="button" class="xs" onclick="setOrAddQta(12, false)">
-                12
-              </button>
               <button type="button" class="xs" onclick="setOrAddQta(12, true)">
                 +12
+              </button>
+              <button type="button" class="xs" onclick="setOrAddQta(24, true)">
+                +24
               </button>
             </div>
           </div>
@@ -2319,6 +2316,8 @@
       let zxingReader = null;
       let zxingControls = null;
       let cameraAttiva = false;
+      let torchAttiva = false;
+      let ultimaLetturaScan = { code: "", count: 0, ts: 0 };
       let vendutoCtx = null;
       let calcBuffer = "0";
       let codIntBuffer = "0";
@@ -2357,6 +2356,10 @@
           .trim()
           .toLowerCase()
           .replace(/\s+/g, " ");
+      const isEanValido = (raw) => {
+        const d = String(raw || "").replace(/\D/g, "");
+        return d.length === 8 || d.length === 12 || d.length === 13;
+      };
 
       function normalizzaStatoRaw(raw) {
         if (!raw || typeof raw !== "object") {
@@ -2991,7 +2994,7 @@
           }, 400);
 
           $("eanStatus").textContent =
-            "📷 Inquadra il codice nella riga rossa (15–20 cm)";
+            "📷 Inquadra il codice a barre (15–20 cm)";
         } catch (err) {
           cameraAttiva = false;
           box.style.display = "none";
